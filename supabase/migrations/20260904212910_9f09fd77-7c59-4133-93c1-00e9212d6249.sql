@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION public.generate_monthly_report(uuid, date) FROM authenticated, anon;
