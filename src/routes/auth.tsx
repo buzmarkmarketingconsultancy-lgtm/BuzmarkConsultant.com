@@ -147,22 +147,35 @@ function AuthPage() {
   async function routeByRole() {
     const { data: session } = await supabase.auth.getUser();
     if (!session.user) return;
-    const { data: roles } = await supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", session.user.id);
+    const userId = session.user.id;
+    const welcomeKey = `buzmark-welcomed-${userId}`;
+    const isFirstLogin = typeof window !== "undefined" && !window.localStorage.getItem(welcomeKey);
+    const metadataName = session.user.user_metadata.full_name ?? session.user.user_metadata.name;
+    const firstName =
+      (typeof metadataName === "string" ? metadataName.trim().split(/\s+/)[0] : null) ||
+      session.user.email?.split("@")[0] ||
+      "there";
+    const showLoginGreeting = (markWelcomed: boolean) => {
+      if (isFirstLogin) {
+        toast.success(`Welcome to Buzmark, ${firstName}!`);
+        if (markWelcomed) window.localStorage.setItem(welcomeKey, "1");
+      } else {
+        toast.success("Welcome back");
+      }
+    };
+    const { data: roles } = await supabase.from("user_roles").select("role").eq("user_id", userId);
     const has = (r: string) => (roles ?? []).some((x) => x.role === r);
     if (has("ceo")) {
-      toast.success("Welcome back");
+      showLoginGreeting(true);
       navigate({ to: "/kpi" });
     } else if (has("admin")) {
-      toast.success("Welcome back");
+      showLoginGreeting(true);
       navigate({ to: "/admin" });
     } else if (has("staff")) {
-      toast.success("Welcome back");
+      showLoginGreeting(true);
       navigate({ to: "/staff" });
     } else {
-      toast.success("Welcome back");
+      showLoginGreeting(false);
       navigate({ to: "/dashboard" });
     }
   }
@@ -212,7 +225,8 @@ function AuthPage() {
         return;
       }
     }
-    toast.success("Account created. Welcome to Buzmark Consultants!");
+    const firstName = parsed.data.fullName.trim().split(/\s+/)[0];
+    toast.success(`Welcome to Buzmark, ${firstName}!`);
     navigate({ to: "/dashboard" });
   }
 

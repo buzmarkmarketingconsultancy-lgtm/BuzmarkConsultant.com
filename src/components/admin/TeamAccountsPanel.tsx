@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { UserPlus, Users, Eye, EyeOff, Activity } from "lucide-react";
+import { UserPlus, Users, Eye, EyeOff, Activity, UserX } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { createStaffAccount } from "@/lib/team.functions";
+import { createStaffAccount, revokeStaffAccount } from "@/lib/team.functions";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +33,7 @@ const ROLE_LABELS: Record<string, string> = { admin: "Administrator", ceo: "CEO"
 export function TeamAccountsPanel({ clients }: { clients: Client[] }) {
   const qc = useQueryClient();
   const createAccount = useServerFn(createStaffAccount);
+  const revokeAccount = useServerFn(revokeStaffAccount);
   const [form, setForm] = useState({
     firstName: "",
     lastName: "",
@@ -104,6 +105,22 @@ export function TeamAccountsPanel({ clients }: { clients: Client[] }) {
       void qc.invalidateQueries({ queryKey: ["all-user-roles"] });
       void qc.invalidateQueries({ queryKey: ["admin-clients"] });
       void qc.invalidateQueries({ queryKey: ["clients"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const revoke = useMutation({
+    mutationFn: async (userId: string) => {
+      await revokeAccount({ data: { userId } });
+    },
+    onSuccess: () => {
+      toast.success("Staff access revoked. Their work and activity history were retained.");
+      void qc.invalidateQueries({ queryKey: ["all-user-roles"] });
+      void qc.invalidateQueries({ queryKey: ["admin-team-roles"] });
+      void qc.invalidateQueries({ queryKey: ["team-activity"] });
+      void qc.invalidateQueries({ queryKey: ["team-workload"] });
+      void qc.invalidateQueries({ queryKey: ["admin-orders"] });
+      void qc.invalidateQueries({ queryKey: ["admin-bookings"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -211,14 +228,20 @@ export function TeamAccountsPanel({ clients }: { clients: Client[] }) {
           </h2>
         </div>
         <p className="text-sm text-muted-foreground">
-          Each person's assigned work and latest activity, for accountability.
+          Each person's assigned work and latest activity, for accountability. Revoke a staff
+          member&apos;s access when they leave; their history is retained.
         </p>
         <div className="mt-3 divide-y divide-border">
           {team.map((m) => {
             const s = statsFor(m.id);
-            const role =
-              (rolesQ.data ?? []).find((r) => r.user_id === m.id && r.role !== "client")?.role ??
-              "staff";
+            const memberRoles = (rolesQ.data ?? [])
+              .filter((r) => r.user_id === m.id)
+              .map((r) => r.role);
+            const role = memberRoles.includes("admin")
+              ? "admin"
+              : memberRoles.includes("ceo")
+                ? "ceo"
+                : "staff";
             return (
               <div key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
@@ -245,6 +268,26 @@ export function TeamAccountsPanel({ clients }: { clients: Client[] }) {
                     <Activity className="size-3" />
                     {s.lastSeen ? `Last active ${formatDateTime(s.lastSeen)}` : "No activity yet"}
                   </span>
+                  {role === "staff" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="text-destructive"
+                      disabled={revoke.isPending}
+                      onClick={() => {
+                        if (
+                          confirm(
+                            `Revoke access for ${m.email ?? "this staff member"}? They will no longer be able to sign in, their assigned work will be unassigned, and their history will be kept.`,
+                          )
+                        ) {
+                          revoke.mutate(m.id);
+                        }
+                      }}
+                    >
+                      <UserX /> Revoke access
+                    </Button>
+                  )}
                 </div>
               </div>
             );

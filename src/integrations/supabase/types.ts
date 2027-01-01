@@ -100,6 +100,51 @@ export type Database = {
         };
         Relationships: [];
       };
+      blocked_booking_dates: {
+        Row: {
+          booking_date: string;
+          created_at: string;
+          created_by: string | null;
+        };
+        Insert: {
+          booking_date: string;
+          created_at?: string;
+          created_by?: string | null;
+        };
+        Update: {
+          booking_date?: string;
+          created_at?: string;
+          created_by?: string | null;
+        };
+        Relationships: [];
+      };
+      admin_calendar_events: {
+        Row: {
+          created_at: string;
+          created_by: string | null;
+          event_date: string;
+          event_time: string;
+          id: string;
+          title: string;
+        };
+        Insert: {
+          created_at?: string;
+          created_by?: string | null;
+          event_date: string;
+          event_time: string;
+          id?: string;
+          title: string;
+        };
+        Update: {
+          created_at?: string;
+          created_by?: string | null;
+          event_date?: string;
+          event_time?: string;
+          id?: string;
+          title?: string;
+        };
+        Relationships: [];
+      };
       cart_items: {
         Row: {
           created_at: string;

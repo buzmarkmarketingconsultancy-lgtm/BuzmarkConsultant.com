@@ -62,3 +62,66 @@ export const createStaffAccount = createServerFn({ method: "POST" })
 
     return { ok: true, userId };
   });
+
+/** Revoke a staff member's sign-in and team access while preserving their history. */
+export const revokeStaffAccount = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data) => z.object({ userId: z.string().uuid() }).parse(data))
+  .handler(async ({ data, context }) => {
+    const { data: isAdmin, error: roleCheckError } = await context.supabase.rpc("has_role", {
+      _user_id: context.userId,
+      _role: "admin",
+    });
+    if (roleCheckError) throw new Error(roleCheckError.message);
+    if (!isAdmin) throw new Error("Only administrators can revoke team access");
+
+    const { getSupabaseAdminClient } = await import("@/integrations/supabase/client.server");
+    const supabaseAdmin = getSupabaseAdminClient();
+    const { data: targetRoles, error: targetRolesError } = await supabaseAdmin
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", data.userId);
+    if (targetRolesError) throw new Error(targetRolesError.message);
+    const roles = (targetRoles ?? []).map(({ role }) => role);
+    if (!roles.includes("staff"))
+      throw new Error("The selected account is not an active staff account");
+    if (roles.includes("admin") || roles.includes("ceo")) {
+      throw new Error("Administrator and CEO access must be changed from Access Roles.");
+    }
+
+    const { error: banError } = await supabaseAdmin.auth.admin.updateUserById(data.userId, {
+      ban_duration: "876000h",
+    });
+    if (banError) throw new Error(banError.message);
+
+    const { error: removeRolesError } = await supabaseAdmin
+      .from("user_roles")
+      .delete()
+      .eq("user_id", data.userId);
+    if (removeRolesError) throw new Error(removeRolesError.message);
+
+    const { error: ordersError } = await supabaseAdmin
+      .from("orders")
+      .update({ assigned_to: null })
+      .eq("assigned_to", data.userId);
+    if (ordersError) throw new Error(ordersError.message);
+
+    const { error: bookingsError } = await supabaseAdmin
+      .from("bookings")
+      .update({ assigned_to: null })
+      .eq("assigned_to", data.userId);
+    if (bookingsError) throw new Error(bookingsError.message);
+
+    const { error: auditError } = await supabaseAdmin.from("activity_logs").insert({
+      user_id: context.userId,
+      action: "team_access_revoked",
+      detail: `Revoked staff account ${data.userId}`,
+    });
+    if (auditError) {
+      throw new Error(
+        `Staff access was revoked, but the audit entry could not be saved: ${auditError.message}`,
+      );
+    }
+
+    return { ok: true };
+  });

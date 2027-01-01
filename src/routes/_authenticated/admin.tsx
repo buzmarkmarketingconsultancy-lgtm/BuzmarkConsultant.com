@@ -149,6 +149,12 @@ type PaymentEditDraft = {
   status: string;
 };
 
+function paymentReviewLabel(status: string) {
+  if (status === "confirmed") return "Paid";
+  if (status === "pending") return "Pending";
+  return "Not paid";
+}
+
 function ClientAvatar({ profile, size = 10 }: { profile: ClientRow; size?: 10 | 14 }) {
   const { data: url } = useAvatarUrl(profile.avatar_url);
   const initials = (profile.first_name ?? profile.email ?? "?").charAt(0).toUpperCase();
@@ -302,6 +308,33 @@ function Admin() {
     },
   });
 
+  const bookedDatesQ = useQuery({
+    queryKey: ["blocked-booking-dates"],
+    enabled: !!isAdmin,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("blocked_booking_dates")
+        .select("booking_date")
+        .order("booking_date");
+      if (error) throw error;
+      return (data ?? []).map(({ booking_date }) => booking_date);
+    },
+  });
+
+  const calendarEventsQ = useQuery({
+    queryKey: ["admin-calendar-events"],
+    enabled: !!isAdmin,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("admin_calendar_events")
+        .select("id, event_date, event_time, title")
+        .order("event_date")
+        .order("event_time");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
   const clientsQ = useQuery({
     queryKey: ["admin-clients"],
     enabled: !!isAdmin,
@@ -360,6 +393,74 @@ function Admin() {
       toast.success("Booking deleted");
       qc.invalidateQueries({ queryKey: ["admin-bookings"] });
       qc.invalidateQueries({ queryKey: ["admin-orders"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const addBookedDate = useMutation({
+    mutationFn: async (booking_date: string) => {
+      const { error } = await supabase.from("blocked_booking_dates").insert({ booking_date });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Date marked as booked");
+      void qc.invalidateQueries({ queryKey: ["blocked-booking-dates"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const removeBookedDate = useMutation({
+    mutationFn: async (booking_date: string) => {
+      const { data, error } = await supabase
+        .from("blocked_booking_dates")
+        .delete()
+        .eq("booking_date", booking_date)
+        .select("booking_date");
+      if (error) throw error;
+      if (!data?.length) throw new Error("Booked date was not removed. Check admin permissions.");
+    },
+    onSuccess: () => {
+      toast.success("Booked date removed");
+      void qc.invalidateQueries({ queryKey: ["blocked-booking-dates"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const addCalendarEvent = useMutation({
+    mutationFn: async ({
+      event_date,
+      event_time,
+      title,
+    }: {
+      event_date: string;
+      event_time: string;
+      title: string;
+    }) => {
+      const { error } = await supabase
+        .from("admin_calendar_events")
+        .insert({ event_date, event_time, title });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Calendar event added");
+      void qc.invalidateQueries({ queryKey: ["admin-calendar-events"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const removeCalendarEvent = useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await supabase
+        .from("admin_calendar_events")
+        .delete()
+        .eq("id", id)
+        .select("id");
+      if (error) throw error;
+      if (!data?.length) throw new Error("Calendar event was not removed.");
+    },
+    onSuccess: () => {
+      toast.success("Calendar event removed");
+      void qc.invalidateQueries({ queryKey: ["admin-calendar-events"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -569,16 +670,24 @@ function Admin() {
     });
     downloadCsv(`buzmark-payment-details-${new Date().toISOString().slice(0, 10)}.csv`, records);
   };
-  const visibleClients = (clientsQ.data ?? []).filter((c) =>
+  const staffIds = new Set((teamRolesQ.data ?? []).map((r) => r.user_id));
+  const clientProfiles = teamRolesQ.isSuccess
+    ? (clientsQ.data ?? []).filter((profile) => !staffIds.has(profile.id))
+    : [];
+  const visibleClients = clientProfiles.filter((c) =>
     match(c.first_name, c.last_name, c.email, c.phone, c.company),
   );
-  const staffIds = new Set((teamRolesQ.data ?? []).map((r) => r.user_id));
   const assignableStaff = (clientsQ.data ?? []).filter((profile) => staffIds.has(profile.id));
 
   const stats = [
     { icon: ClipboardList, label: "Orders", value: orders.length, tab: "orders" },
     { icon: CalendarDays, label: "Bookings", value: bookingsQ.data?.length ?? 0, tab: "bookings" },
-    { icon: Users, label: "Clients", value: clientsQ.data?.length ?? 0, tab: "clients" },
+    {
+      icon: Users,
+      label: "Clients",
+      value: teamRolesQ.isSuccess ? clientProfiles.length : "—",
+      tab: "clients",
+    },
     { icon: TrendingUp, label: "Revenue collected", value: formatMoney(revenue), tab: "payments" },
     {
       icon: Wallet,
@@ -1029,6 +1138,17 @@ function Admin() {
             </TabsContent>
 
             <TabsContent value="clients" className="mt-6 grid gap-4 md:grid-cols-3">
+              {teamRolesQ.isLoading && (
+                <Card className="p-8 text-center text-muted-foreground md:col-span-3">
+                  Loading client access levels…
+                </Card>
+              )}
+              {teamRolesQ.isError && (
+                <Card className="p-8 text-center text-destructive md:col-span-3" role="alert">
+                  Could not verify staff accounts, so the client list is hidden:{" "}
+                  {teamRolesQ.error.message}
+                </Card>
+              )}
               {[...visibleClients]
                 .map((c) => {
                   const cOrders = orders.filter((o) => o.user_id === c.id);
@@ -1081,15 +1201,46 @@ function Admin() {
                     </Card>
                   );
                 })}
-              {!clientsQ.isLoading && !clientsQ.data?.length && (
+              {teamRolesQ.isSuccess && !clientsQ.isLoading && !visibleClients.length && (
                 <Card className="p-12 text-center text-muted-foreground md:col-span-3">
-                  No clients yet.
+                  {clientProfiles.length
+                    ? "No clients match the current search."
+                    : "No clients yet."}
                 </Card>
               )}
             </TabsContent>
 
             <TabsContent value="calendar" className="mt-6">
-              <BookingCalendar bookings={(bookingsQ.data ?? []) as never} />
+              <BookingCalendar
+                bookings={(bookingsQ.data ?? []) as never}
+                bookedDates={bookedDatesQ.data ?? []}
+                events={calendarEventsQ.data ?? []}
+                onAddBookedDate={(date) => addBookedDate.mutate(date)}
+                onRemoveBookedDate={(date) => removeBookedDate.mutate(date)}
+                onAddCalendarEvent={(date, title, time) =>
+                  addCalendarEvent.mutate({ event_date: date, event_time: time, title })
+                }
+                onRemoveCalendarEvent={(id) => removeCalendarEvent.mutate(id)}
+                onRescheduleBooking={(id, date, time) =>
+                  updateBooking.mutate({
+                    id,
+                    patch: { booking_date: date, booking_time: time },
+                  })
+                }
+                isSavingBookedDate={addBookedDate.isPending || removeBookedDate.isPending}
+                isSavingCalendarEvent={addCalendarEvent.isPending || removeCalendarEvent.isPending}
+                isSavingBooking={updateBooking.isPending}
+              />
+              {bookedDatesQ.isError && (
+                <p className="mt-3 text-sm text-destructive" role="alert">
+                  Could not load manually booked dates: {bookedDatesQ.error.message}
+                </p>
+              )}
+              {calendarEventsQ.isError && (
+                <p className="mt-3 text-sm text-destructive" role="alert">
+                  Could not load calendar events: {calendarEventsQ.error.message}
+                </p>
+              )}
             </TabsContent>
 
             <TabsContent value="payments" className="mt-6 space-y-4">
@@ -1186,7 +1337,7 @@ function Admin() {
                                     : "rounded-full border-destructive/40 text-destructive"
                               }
                             >
-                              {labelize(p.status)}
+                              {paymentReviewLabel(p.status)}
                             </Badge>
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground">
@@ -1219,32 +1370,30 @@ function Admin() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end gap-2">
-                              {p.status === "pending" ? (
-                                <>
-                                  <Button
-                                    size="sm"
-                                    variant="brand"
-                                    disabled={reviewPayment.isPending}
-                                    onClick={() =>
-                                      reviewPayment.mutate({ id: p.id, status: "confirmed" })
-                                    }
-                                  >
-                                    <Check /> Confirm
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={reviewPayment.isPending}
-                                    onClick={() =>
-                                      reviewPayment.mutate({ id: p.id, status: "rejected" })
-                                    }
-                                  >
-                                    <X /> Reject
-                                  </Button>
-                                </>
-                              ) : (
-                                <span className="text-xs text-muted-foreground">Reviewed</span>
-                              )}
+                              <Button
+                                size="sm"
+                                variant={p.status === "confirmed" ? "brand" : "outline"}
+                                disabled={reviewPayment.isPending}
+                                onClick={() =>
+                                  reviewPayment.mutate({ id: p.id, status: "confirmed" })
+                                }
+                              >
+                                <Check /> Paid
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant={
+                                  p.status !== "confirmed" && p.status !== "pending"
+                                    ? "brand"
+                                    : "outline"
+                                }
+                                disabled={reviewPayment.isPending}
+                                onClick={() =>
+                                  reviewPayment.mutate({ id: p.id, status: "rejected" })
+                                }
+                              >
+                                <X /> Not paid
+                              </Button>
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -1383,13 +1532,9 @@ function Admin() {
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {["pending", "confirmed", "rejected", "failed", "cancelled"].map(
-                              (status) => (
-                                <SelectItem key={status} value={status}>
-                                  {labelize(status)}
-                                </SelectItem>
-                              ),
-                            )}
+                            <SelectItem value="pending">Pending</SelectItem>
+                            <SelectItem value="confirmed">Paid</SelectItem>
+                            <SelectItem value="rejected">Not paid</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>

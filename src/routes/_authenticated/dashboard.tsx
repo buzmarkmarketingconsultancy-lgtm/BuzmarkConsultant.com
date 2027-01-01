@@ -130,6 +130,19 @@ function Dashboard() {
     },
   });
 
+  const bookedDatesQ = useQuery({
+    queryKey: ["blocked-booking-dates"],
+    enabled: !!user,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("blocked_booking_dates")
+        .select("booking_date")
+        .order("booking_date");
+      if (error) throw error;
+      return (data ?? []).map(({ booking_date }) => booking_date);
+    },
+  });
+
   const servicesQ = useQuery({
     queryKey: ["service-picker"],
     queryFn: async () => {
@@ -409,8 +422,8 @@ function Dashboard() {
                 <AnimatedWords
                   segments={[
                     { text: t("Welcome to") },
-                    { text: "Buzmark Consultants,", accent: true },
-                    { text: `${firstName} 👋` },
+                    { text: "Buzmark,", accent: true },
+                    { text: `${firstName}! 👋` },
                   ]}
                 />
               ) : (
@@ -426,7 +439,9 @@ function Dashboard() {
 
             <p className="mt-2 max-w-xl text-navy-foreground/70">
               {firstVisit
-                ? t("You're all set — book a meeting or add a service to get started.")
+                ? t(
+                    "We're glad you're here. Your dashboard is ready to help you manage bookings, track projects, and stay connected with our team.",
+                  )
                 : t("Here's everything happening with your brand right now.")}
             </p>
           </div>
@@ -819,7 +834,15 @@ function Dashboard() {
                   <CalendarDays /> {t("Book another day")}
                 </Button>
               </Card>
-              <BookingCalendar bookings={activeBookings as never} />
+              <BookingCalendar
+                bookings={activeBookings as never}
+                bookedDates={bookedDatesQ.data ?? []}
+              />
+              {bookedDatesQ.isError && (
+                <p className="mt-3 text-sm text-destructive" role="alert">
+                  Could not load booked dates: {bookedDatesQ.error.message}
+                </p>
+              )}
             </TabsContent>
 
             <TabsContent value="notifications" className="mt-6">

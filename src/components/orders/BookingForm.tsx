@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { CalendarCheck, Loader2, Clock, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -50,7 +50,6 @@ export function BookingForm({ presetService }: { presetService?: string }) {
   const t = useTranslations();
   const [saving, setSaving] = useState(false);
   const qc = useQueryClient();
-
   const [form, setForm] = useState({
     service_category: presetService ?? "",
     booking_date: "",
@@ -62,6 +61,16 @@ export function BookingForm({ presetService }: { presetService?: string }) {
     description: "",
     budget: "",
   });
+  const bookedDatesQ = useQuery({
+    queryKey: ["blocked-booking-dates"],
+    enabled: !!user,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("blocked_booking_dates").select("booking_date");
+      if (error) throw error;
+      return (data ?? []).map(({ booking_date }) => booking_date);
+    },
+  });
+  const selectedDateIsBlocked = bookedDatesQ.data?.includes(form.booking_date) ?? false;
 
   // Auto-pick what we already know about the client — every field stays editable.
   useEffect(() => {
@@ -81,6 +90,15 @@ export function BookingForm({ presetService }: { presetService?: string }) {
     e.preventDefault();
     const parsed = schema.safeParse(form);
     if (!parsed.success) return toast.error(t(parsed.error.issues[0].message));
+    if (bookedDatesQ.isError) {
+      return toast.error(t("Could not check date availability. Please try again."));
+    }
+    if (bookedDatesQ.isLoading) {
+      return toast.error(t("Please wait while date availability is checked."));
+    }
+    if (selectedDateIsBlocked) {
+      return toast.error(t("The agency is unavailable on this date. Choose another date."));
+    }
 
     setSaving(true);
     const { data: booking, error } = await supabase
@@ -173,6 +191,16 @@ export function BookingForm({ presetService }: { presetService?: string }) {
             onChange={(e) => set("booking_date", e.target.value)}
             required
           />
+          {bookedDatesQ.isError && (
+            <p className="text-xs text-destructive" role="alert">
+              {t("Could not check date availability")}: {bookedDatesQ.error.message}
+            </p>
+          )}
+          {selectedDateIsBlocked && (
+            <p className="text-xs text-destructive" role="alert">
+              {t("The agency is unavailable on this date. Choose another date.")}
+            </p>
+          )}
         </div>
         <div className="space-y-1.5">
           <Label>{t("Preferred time")}</Label>
@@ -280,7 +308,12 @@ export function BookingForm({ presetService }: { presetService?: string }) {
           </div>
         )}
 
-        <Button type="submit" variant="brand" className="h-11 sm:col-span-2" disabled={saving}>
+        <Button
+          type="submit"
+          variant="brand"
+          className="h-11 sm:col-span-2"
+          disabled={saving || bookedDatesQ.isLoading || bookedDatesQ.isError}
+        >
           {saving ? <Loader2 className="animate-spin" /> : <CalendarCheck />} {t("Book meeting")}
         </Button>
       </form>
